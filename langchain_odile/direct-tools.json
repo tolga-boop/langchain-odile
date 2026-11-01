@@ -1,0 +1,76 @@
+{
+ "find_business_agent": {
+  "description": "Look up a business by its phone number in the Odile Direct directory and get its Direct card. Start here: send_to_business needs the business id (<biz>) from this card. Pass the number as customers dial it, in E.164 with the country code and no spaces or dashes (+15615550123); any other format is rejected. Returns {agent_card, business, trade, town}: agent_card is the A2A card URL (/b/<biz>/ for a business line, /c/<biz>/ for a claimed listing; pass that <biz> to send_to_business), and the card lists the skills the business accepts. A number that is not on Direct returns not_found with claim_url and listings_url; for a US or Canadian number, voice_fallback says whether call_business is available. Capped at 30 lookups per IP per hour without sign-in and 10000 per key per day signed in. Read-only; contacts no business. Example: number='+15615550123' returns the card whose id you pass to send_to_business as biz.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "number": {
+     "type": "string",
+     "pattern": "^\\+[1-9]\\d{6,14}$",
+     "description": "The business's phone number in E.164, e.g. +15615550123."
+    }
+   },
+   "required": [
+    "number"
+   ]
+  }
+ },
+ "send_to_business": {
+  "description": "Send one request to a business found with find_business_agent, using a skill its card lists: take_message (leave a message), check_availability (read open times), book (book a slot check_availability returned), book_first_available (book the first open slot in up to 5 preferred windows) or cancel_booking (cancel a booking you made). Call find_business_agent first; for a business without a card, use call_business. Say an automated assistant is acting, and get the person's permission before booking. A delivered message cannot be recalled; a booking is undone only with cancel_booking. message_id is the retry key: reuse it unchanged on every retry so the request runs once. If you omit it, an identical request from you counts as a retry only within the same UTC day. Returns the A2A v1.0 {task}: read its state before telling anyone a message was delivered or a booking confirmed. A deposit booking returns INPUT_REQUIRED with a payment_url for the person; it is held 30 minutes and confirmed only after payment, which get_direct_payment checks. Failed, refused and unconfirmed tasks are not charged; costs are in get_m2m_network and your balance in get_direct_usage. Messages and confirmed bookings return thread_id and thread_token: use get_replies to read the business\u2019s replies and reply_to_business to answer in the same conversation. Signed-in requesters may omit callback_number for take_message; anonymous requesters still need their own valid number. Example: biz='harbor-plumbing', skill='take_message', message_id='req-8f2', data={caller_name:'Ana Diaz', callback_number:'+15615550199', need:'Leaking water heater, today if possible'}.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "biz": {
+     "type": "string",
+     "pattern": "^[a-zA-Z0-9_-]{1,100}$",
+     "description": "The business id from its card: the <biz> in /b/<biz>/ or /c/<biz>/."
+    },
+    "target": {
+     "description": "line (default) for a business line (/b/ card); claim for a claimed listing (/c/ card), which takes messages only.",
+     "type": "string",
+     "enum": [
+      "line",
+      "claim"
+     ]
+    },
+    "message_id": {
+     "description": "Your id for this request; reuse it unchanged on every retry so the request runs once.",
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 160
+    },
+    "approval_id": {
+     "description": "Only when the business approves bookings itself: the action_id (da_...) from its approval_required reply, sent with the same message_id and data once the owner approves.",
+     "type": "string",
+     "pattern": "^da_[a-f0-9]{24}$"
+    },
+    "skill": {
+     "type": "string",
+     "enum": [
+      "take_message",
+      "check_availability",
+      "book",
+      "book_first_available",
+      "cancel_booking"
+     ],
+     "description": "One skill the business card lists."
+    },
+    "data": {
+     "type": "object",
+     "propertyNames": {
+      "type": "string"
+     },
+     "additionalProperties": {},
+     "description": "The skill's fields; put skill beside data, never inside it. take_message: caller_name, callback_number (the person's own E.164 number, never the business's), need, optional on_behalf_of and urgency (low, normal, high or urgent). check_availability: optional service and date (YYYY-MM-DD in the business's time zone). book: slot exactly as check_availability returned it, caller_name, callback_number, need. book_first_available: options (1 to 5 windows in order, each {date, optional after and before as HH:MM, optional service}), fallback (none or take_message), caller_name, callback_number, need. cancel_booking: booking_id and cancel_token from the confirmed booking, optional reason (up to 300 characters); cancelling is not charged and does not refund a booking fee. For take_message only, a signed-in requester may omit callback_number and receive replies in the thread."
+    }
+   },
+   "required": [
+    "biz",
+    "skill",
+    "data"
+   ]
+  }
+ }
+}

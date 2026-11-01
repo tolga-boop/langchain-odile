@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "langchain-odile"
+version = "0.1.0"
+description = "LangChain tools for Odile Direct"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["langchain-core>=0.3"]
+license = {text = "MIT"}
+authors = [{name = "Odile Labs", email = "hello@odilelabs.com"}]
+keywords = ["langchain", "mcp", "odile", "business", "phone"]
+
+[project.urls]
+Homepage = "https://odilelabs.com/developers"
+Source = "https://github.com/tolga-boop/langchain-odile"
+
+[tool.setuptools.package-data]
+langchain_odile = ["direct-tools.json"]
