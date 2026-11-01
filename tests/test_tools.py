@@ -28,16 +28,23 @@ class ToolTests(unittest.TestCase):
             self.assertIsInstance(tool, StructuredTool)
             self.assertEqual(tool.description, self.schemas[name]["description"])
             self.assertEqual(set(tool.args_schema.model_json_schema().get("required", [])),
-                             set(self.schemas[name]["inputSchema"]["required"]))
+                             set(self.schemas[name]["inputSchema"].get("required", [])))
         self.assertEqual(__version__, "0.1.0")
 
     def test_missing_every_required_field(self):
-        valid = {"find_business_agent": {"number": "+15615550123"},
-                 "send_to_business": {"biz": "harbor", "skill": "take_message", "data": {}}}
+        def example(prop):   # one value that satisfies the server's own constraints for that property
+            if "enum" in prop: return prop["enum"][0]
+            if prop.get("type") == "object": return {}
+            if prop.get("type") == "integer": return 1
+            if prop.get("type") == "boolean": return True
+            if prop.get("pattern", "").startswith("^\\+"): return "+15615550123"
+            return "harbor"
         for name, tool in self.tools.items():
-            for key in self.schemas[name]["inputSchema"]["required"]:
+            props = self.schemas[name]["inputSchema"].get("properties", {})
+            valid = {key: example(props[key]) for key in self.schemas[name]["inputSchema"].get("required", [])}
+            for key in valid:
                 with self.subTest(tool=name, missing=key), self.assertRaises(ValidationError):
-                    tool.invoke({k: v for k, v in valid[name].items() if k != key})
+                    tool.invoke({k: v for k, v in valid.items() if k != key})
         self.assertEqual(self.calls, [])
 
     def test_patterns_enums_and_lengths(self):
