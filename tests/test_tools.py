@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from langchain_core.tools import StructuredTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ValidationError
 
 from langchain_odile import OdileDirectClient, OdileDirectToolkit, __version__
@@ -13,13 +14,15 @@ class ToolTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self.client = OdileDirectClient(fetch=lambda request: self._fetch(request))
-        self.toolkit = OdileDirectToolkit(client=self.client)
+        self.toolkit = OdileDirectToolkit(client=self.client, profile="direct")
         self.tools = {tool.name: tool for tool in self.toolkit.get_tools()}
         self.schemas = json.loads(Path("langchain_odile/direct-tools.json").read_text())
 
     def _fetch(self, request):
-        self.calls.append(json.loads(request.data)["params"])
-        return 200, b'{"result":{"structuredContent":{"ok":true}}}'
+        rpc = json.loads(request.data)
+        self.calls.append(rpc["params"])
+        return 200, json.dumps({"jsonrpc": "2.0", "id": rpc["id"],
+                                "result": {"structuredContent": {"ok": True}}}).encode()
 
     def test_all_tools_names_descriptions_and_types(self):
         self.assertEqual(set(self.tools), set(self.schemas))
@@ -29,12 +32,30 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(tool.description, self.schemas[name]["description"])
             self.assertEqual(set(tool.args_schema.model_json_schema().get("required", [])),
                              set(self.schemas[name]["inputSchema"].get("required", [])))
-        self.assertEqual(__version__, "0.1.0")
+        self.assertEqual(__version__, "0.2.0")
+        self.assertIn(f'version = "{__version__}"', Path("pyproject.toml").read_text().splitlines())
+
+    def test_model_binding_preserves_the_catalog(self):
+        for profile in ("default", "direct"):
+            for tool in OdileDirectToolkit(client=self.client, profile=profile).get_tools():
+                bound = convert_to_openai_tool(tool)["function"]
+                self.assertEqual(bound["name"], tool.name)
+                self.assertEqual(bound["description"], tool.description)
+                schema = self.schemas[tool.name]["inputSchema"]
+                params = bound["parameters"]
+                self.assertEqual(params.get("required", []), schema.get("required", []))
+                self.assertEqual(set(params["properties"]), set(schema["properties"]))
+                if tool.name == "open_request":
+                    self.assertEqual(params["properties"]["objective"]["required"], ["service", "window"])
+                if tool.name == "check_reply_status":
+                    self.assertFalse(params["additionalProperties"])
+        self.assertEqual(self.calls, [])
 
     def test_missing_every_required_field(self):
         def example(prop):   # one value that satisfies the server's own constraints for that property
             if "enum" in prop: return prop["enum"][0]
-            if prop.get("type") == "object": return {}
+            if prop.get("type") == "object":
+                return {key: example(prop["properties"][key]) for key in prop.get("required", [])}
             if prop.get("type") == "integer": return 1
             if prop.get("type") == "boolean": return True
             if prop.get("pattern", "").startswith("^\\+"): return "+15615550123"
@@ -77,3 +98,22 @@ class ToolTests(unittest.TestCase):
         self.assertEqual([c["name"] for c in self.calls], ["find_business_agent", "send_to_business"])
         toolkit = OdileDirectToolkit(base_url="https://example.test", api_key="key")
         self.assertEqual((toolkit.client.base_url, toolkit.client.api_key), ("https://example.test", "key"))
+
+    def test_typed_call_preserves_consent_limits_and_retry_key(self):
+        tool = self.tools["call_business"]
+        args = {"number": "+15615550123", "callback_number": "+15615550124",
+                "business_name": "Example", "caller_name": "Test", "need": "Hours",
+                "on_behalf_consent": True, "message_id": "caller-request"}
+        for limit in (60, 600):
+            request = {**args, "questions": ["Open today?"], "max_seconds": limit}
+            tool.invoke(request)
+            self.assertEqual(self.calls[-1]["arguments"], request)
+            self.assertIs(self.calls[-1]["arguments"]["on_behalf_consent"], True)
+        for invalid in (False, None, "false", "true", 1):
+            with self.subTest(consent=invalid), self.assertRaises(ValidationError):
+                tool.invoke({**args, "on_behalf_consent": invalid})
+        for limits in ({"max_seconds": 59}, {"max_seconds": 601}, {"max_seconds": "60"},
+                       {"questions": ["Q"] * 6}, {"questions": [""]}, {"questions": ["x" * 201]}):
+            with self.subTest(limits=limits), self.assertRaises(ValidationError):
+                tool.invoke({**args, **limits})
+        self.assertEqual(len(self.calls), 2)

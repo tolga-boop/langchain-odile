@@ -14,7 +14,7 @@ class ClientTests(unittest.TestCase):
                 requests = []
                 def fetch(request):
                     requests.append(request)
-                    return 200, b'{"result":{"content":[{"type":"text","text":"ok"}]}}'
+                    return 200, b'{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}'
                 client = OdileDirectClient(base_url="https://example.test/mcp", api_key=key, fetch=fetch)
                 self.assertEqual(client.call("find_business_agent", {"number": "+15615550123"}), "ok")
                 req = requests[0]
@@ -28,20 +28,20 @@ class ClientTests(unittest.TestCase):
                     "name": "find_business_agent", "arguments": {"number": "+15615550123"}}})
 
     def test_structured_content_takes_precedence_even_when_empty(self):
-        client = OdileDirectClient(fetch=lambda _: (200, b'{"result":{"structuredContent":{},"content":[{"type":"text","text":"ignored"}]}}'))
+        client = OdileDirectClient(fetch=lambda _: (200, b'{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{},"content":[{"type":"text","text":"ignored"}]}}'))
         self.assertEqual(client.call("x", {}), {})
 
     def test_text_parts_join_and_parse_json(self):
-        result = {"result": {"content": [{"type": "text", "text": '{"ok":'}, {"type": "image"}, {"type": "text", "text": "true}"}]}}
+        result = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": '{"ok":'}, {"type": "image"}, {"type": "text", "text": "true}"}]}}
         client = OdileDirectClient(fetch=lambda _: (200, json.dumps(result).encode()))
         self.assertEqual(client.call("x", {}), {"ok": True})
 
     def test_text_fallback(self):
-        client = OdileDirectClient(fetch=lambda _: (200, b'{"result":{"content":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}}'))
+        client = OdileDirectClient(fetch=lambda _: (200, b'{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"hello"},{"type":"text","text":"world"}]}}'))
         self.assertEqual(client.call("x", {}), "hello\nworld")
 
     def test_rpc_error(self):
-        client = OdileDirectClient(fetch=lambda _: (200, b'{"error":{"code":-32602,"message":"bad arguments"}}'))
+        client = OdileDirectClient(fetch=lambda _: (200, b'{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad arguments"}}'))
         with self.assertRaises(OdileError) as caught:
             client.call("x", {})
         self.assertEqual((caught.exception.code, caught.exception.message), (-32602, "bad arguments"))
@@ -62,9 +62,10 @@ class ClientTests(unittest.TestCase):
 
     def test_real_fetch_passes_timeout_and_handles_http_error(self):
         error = HTTPError("https://example.test", 429, "Too Many", {}, BytesIO(b'{"message":"slow down"}'))
-        with patch("langchain_odile.client.urlopen", side_effect=error) as urlopen:
+        with patch("langchain_odile.client.build_opener") as opener:
+            opener.return_value.open.side_effect = error
             with self.assertRaises(OdileError) as caught:
                 OdileDirectClient(timeout=7).call("x", {})
-        error.close()
+        self.assertTrue(error.closed)
         self.assertEqual(caught.exception.message, "slow down")
-        self.assertEqual(urlopen.call_args.kwargs["timeout"], 7)
+        self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 7)
