@@ -49,7 +49,7 @@ def _model(name, schema):
     required = schema.get("required", [])
     for key, spec in schema["properties"].items():
         field_type = dict if spec["type"] == "object" else str
-        if name == "call_business" and key == "on_behalf_consent":
+        if name in ("call_business", "reach_business") and key == "on_behalf_consent":
             field_type = Annotated[Literal[True], BeforeValidator(_explicit_consent)]
         elif spec["type"] == "object" and "properties" in spec:
             field_type = _model(name + "_" + key, spec)

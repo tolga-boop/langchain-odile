@@ -1,6 +1,7 @@
 """Both toolkit profiles use the same transport. No live actions."""
 import hashlib
 import json
+from pathlib import Path
 import unittest
 
 from pydantic import ValidationError
@@ -14,6 +15,8 @@ DEFAULT = [
     "get_direct_usage", "get_direct_payment",
 ]
 EXTRA = ["open_request", "get_request", "claim_request", "cancel_request", "check_reply_status"]
+REACH = dict(number="+15615550123", need="Please call me about a leaking tap.", caller_name="Ana Diaz",
+             callback_number="+15615550199", on_behalf_consent=True, message_id="reach-8f2")
 CALL = dict(number="+15615550123", callback_number="+15615550124", business_name="Harbor",
             caller_name="Test", need="Please call back", message_id="call-1", on_behalf_consent=True)
 BOOK = dict(biz="harbor", skill="book", data={"slot": "noon", "meta": {"z": None, "a": "café"}})
@@ -41,12 +44,23 @@ class CatalogTests(unittest.TestCase):
 
     def test_profile_requires_explicit_selection_and_does_not_leak(self):
         self.assertEqual(list(self.default), DEFAULT)
-        self.assertEqual(list(self.direct), DEFAULT[:3] + EXTRA + DEFAULT[3:])
+        # The Direct profile follows the hosted order: reach_business sits right after call_business.
+        self.assertEqual(list(self.direct), DEFAULT[:3] + EXTRA + DEFAULT[3:6] + ["reach_business"] + DEFAULT[6:])
+        self.assertNotIn("reach_business", self.default)
         self.assertEqual(list(self.tools()), DEFAULT)
         for profile in ("all", "Direct", "", 1, True, None):
             with self.subTest(profile=profile), self.assertRaises(ValidationError):
                 self.tools(profile=profile)
         self.assertEqual(self.sent, [])
+
+    def test_free_call_terms_in_both_profiles(self):
+        for tools in (self.default, self.direct):
+            call = tools["call_business"]
+            self.assertIn("signed-in account’s first 3 answered calls are free, up to 180 seconds each", call.description)
+            self.assertIn("after them, or for a longer call, it needs prepaid credits", call.description)
+            self.assertIn("permission for this call", call.description)
+            duration = call.tool_call_schema.model_json_schema()["properties"]["max_seconds"]
+            self.assertIn("A free call ends within 180 seconds", duration["description"])
 
     def test_request_lifecycle_and_status_send_exact_inputs(self):
         req = {"request_id": "request-1"}
@@ -193,3 +207,17 @@ class CatalogTests(unittest.TestCase):
                     self.assertNotIn("default", schema["properties"][field])
                     if name == "check_reply_status":
                         self.assertFalse(schema["additionalProperties"])
+
+    def test_reach_business_needs_consent_and_its_fields_and_sends_one_request(self):
+        tool = self.direct["reach_business"]
+        self.assertEqual(tool.description, json.loads(
+            (Path(__file__).parents[1] / "langchain_odile" / "direct-tools.json").read_text(encoding="utf-8"))["reach_business"]["description"])
+        self.assertEqual(tool.invoke({**REACH, "business_name": "Harbor Plumbing"}), {"ok": True})
+        self.assertEqual(self.sent[-1], {"name": "reach_business", "arguments": {**REACH, "business_name": "Harbor Plumbing"}})
+        sent = len(self.sent)
+        for bad in [{k: v for k, v in REACH.items() if k != "message_id"}, {**REACH, "on_behalf_consent": False},
+                    {**REACH, "on_behalf_consent": "true"}, {**REACH, "number": "5615550123"}, {**REACH, "skill": "book"},
+                    {**REACH, "need": ""}, {**REACH, "business_name": "x" * 121}]:
+            with self.assertRaises(Exception):
+                tool.invoke(bad)
+        self.assertEqual(len(self.sent), sent)
