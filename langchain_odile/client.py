@@ -105,6 +105,19 @@ def _text_value(parts):
     raise OdileError(-32603, f"Invalid JSON in MCP text. {_CAUTION}")
 
 
+
+def _failure_text(parts, structured):
+    """The server's own words for a failed tool call, flattened and capped, for the exception message only."""
+    if parts:
+        text = " ".join(parts)
+    elif isinstance(structured, dict) and isinstance(structured.get("error"), str):
+        text = structured["error"]
+    else:
+        return ""
+    text = " ".join(text.removeprefix("\ufeff").split())
+    return text if len(text) <= 500 else text[:497] + "..."
+
+
 def _tool_value(result):
     if not isinstance(result, dict) or type(result.get("isError", False)) is not bool:
         raise OdileError(-32603, f"Invalid MCP result. {_CAUTION}")
@@ -130,7 +143,9 @@ def _tool_value(result):
     if (not isinstance(detail, dict) or not isinstance(detail.get("error"), str)
             or not detail["error"].strip() or "task" in detail
             or any(detail.get(key, False) is not False for key in ("booked", "ok", "success"))):
-        raise OdileError(-32603, f"MCP tool failed. {_CAUTION}")
+        said = _failure_text(parts, structured)
+        # The server's words help a caller correct a request; the result is still refused, never read as a receipt.
+        raise OdileError(-32603, f"MCP tool failed: {said} {_CAUTION}" if said else f"MCP tool failed. {_CAUTION}")
     return detail
 
 
