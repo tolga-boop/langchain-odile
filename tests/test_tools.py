@@ -32,7 +32,7 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(tool.description, self.schemas[name]["description"])
             self.assertEqual(set(tool.args_schema.model_json_schema().get("required", [])),
                              set(self.schemas[name]["inputSchema"].get("required", [])))
-        self.assertEqual(__version__, "0.2.1")
+        self.assertEqual(__version__, "0.2.2")
         self.assertIn(f'version = "{__version__}"', Path("pyproject.toml").read_text().splitlines())
 
     def test_model_binding_preserves_the_catalog(self):
