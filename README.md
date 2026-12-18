@@ -20,6 +20,20 @@ result = agent.invoke({
 print(result)
 ```
 
+## Check a booking link before offering an appointment
+
+Already researching business websites? Read the optional comparison workflow from the installed toolkit. No wallet, model call or signup is needed to see the terms.
+
+```python
+from langchain_odile import OdileDirectToolkit
+tools = OdileDirectToolkit().get_tools()
+network = next(t for t in tools if t.name == "get_m2m_network")
+offer = network.invoke({})["tools"]["website_comparison"]
+print(offer["workflow_url"])
+```
+
+[Try a free offline comparison](https://github.com/tolga-boop/odile-m2m-examples/blob/main/daily-audit.md) or reuse the page your job already fetched with ClawFetch. The separate, owner-approved host step costs 0.25 USDC per new audit. Set a site, cap and end date. Give the agent the read-only result so retries never need a wallet. A changed link calls for a fresh availability check.
+
 `+15615295370` is Demo Bay Club, our demo business, so this first lookup returns its Direct card.
 A number that is not on Odile Direct answers `not_found` with a link the business can use to claim it.
 
